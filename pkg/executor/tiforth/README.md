@@ -98,6 +98,26 @@ for the join, residual predicate, aggregation and ordering. Per-operator
 profiling is needed to attribute the slowdown within that step. Removing
 Chunk conversion alone can recover about 0.52 ms on the observed Q3 trace.
 
+
+### Executor concurrency control
+
+With `--concurrency 1`, both sessions set `tidb_executor_concurrency=1`.
+The dataset and binaries stayed the same. This run collected 30 samples
+per query and engine. The setting controls the Go executor workers.
+Storage and server background work retain their normal concurrency.
+
+| Query | Native p50 (ms) | TiForth p50 (ms) | TiForth / native p50 |
+| --- | ---: | ---: | ---: |
+| Q1 | 10.41 | 15.26 | 1.47× |
+| Q2 | 13.15 | 15.13 | 1.15× |
+| Q3 | 17.35 | 65.94 | 3.80× |
+| Q4 | 3.81 | 3.26 | 0.86× |
+
+Q3 remained 3.80× slower with the same executor concurrency setting.
+Its residual predicate selects the general TiForth hash join path.
+The stage timer covers the complete fragment, so it does not isolate the
+join from the other operators or separate cgo call time from Rust work.
+
 ## Adapter size
 
 These counts include non-blank implementation lines and comments. Tests,

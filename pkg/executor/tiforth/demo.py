@@ -72,7 +72,7 @@ def start(binary, env, directory, port):
         raise
 
 
-def seed(connection, rows):
+def seed(connection, rows, concurrency):
     run("CREATE DATABASE demo", connection)
     run("USE demo", connection)
     run("CREATE TABLE t1(id BIGINT PRIMARY KEY, a INT, b INT, grp INT, k INT, v INT)", connection)
@@ -102,6 +102,8 @@ def seed(connection, rows):
     run("ADMIN RELOAD EXPR_PUSHDOWN_BLACKLIST", connection)
     run("""SET tidb_opt_projection_push_down=0, tidb_opt_agg_push_down=0,
                tidb_opt_distinct_agg_push_down=0""", connection)
+    if concurrency is not None:
+        run("SET SESSION tidb_executor_concurrency = %s", connection, (concurrency,))
     run("ANALYZE TABLE t1,t2", connection)
 
 
@@ -169,6 +171,7 @@ def main():
     parser.add_argument("--baseline", type=Path, help="Defaults to the same binary with TiForth off")
     parser.add_argument("--rows", type=int, default=1000)
     parser.add_argument("--repetitions", type=int, default=0)
+    parser.add_argument("--concurrency", type=int, help="Set tidb_executor_concurrency in both sessions")
     parser.add_argument("--port", type=int, default=14406)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="tidb-tiforth-") as scratch:
@@ -181,9 +184,9 @@ def main():
                 process, connection = start(binary, dict(os.environ, TIDB_ENABLE_TIFORTH=enabled),
                                             Path(scratch) / name, port)
                 servers.append((process, connection))
-                seed(connection, args.rows)
+                seed(connection, args.rows, args.concurrency)
             report = verify(servers[0][1], servers[1][1], args.repetitions)
-            print(json.dumps({"input_rows": args.rows, "cases": report}, indent=2))
+            print(json.dumps({"input_rows": args.rows, "executor_concurrency": args.concurrency, "cases": report}, indent=2))
         finally:
             for process, connection in reversed(servers):
                 connection.close()
