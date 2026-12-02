@@ -59,3 +59,65 @@ TiDB error 8175 and successful reuse of the connection.
 The native bridge tests also fail a quota request while an already allocated
 column is live. This exercises cleanup on the error path and verifies that
 both Rust live bytes and Go tracker charges return to zero.
+
+## Measured results
+
+The release run used 100,000 rows in `t1`, 20,000 in `t2`, and two local Unistore
+servers. After three warmups per query and engine, 100 samples per query
+and engine alternated which engine went first. Timings cover the client
+round trip and fetching all rows. Every sampled result matched.
+
+The run compared Go TiDB `b82bed1eca2` with the demo at Go TiDB
+`47f263da2a2` and TiForth `144c7939`. Both Go builds used Go 1.25.12.
+The TiForth static library used the Cargo release profile.
+
+| Query | Native p50 / p95 / p99 (ms) | TiForth p50 / p95 / p99 (ms) | TiForth / native p50 |
+| --- | ---: | ---: | ---: |
+| Q1 | 10.61 / 12.15 / 13.19 | 15.55 / 17.40 / 18.31 | 1.46× |
+| Q2 | 11.83 / 13.16 / 14.81 | 15.25 / 17.49 / 17.96 | 1.29× |
+| Q3 | 15.38 / 16.64 / 17.24 | 65.10 / 67.38 / 68.90 | 4.23× |
+| Q4 | 3.81 / 4.57 / 4.91 | 3.19 / 4.20 / 4.58 | 0.84× |
+
+These stage times come from one `EXPLAIN ANALYZE` per query. The conversion
+column includes input marshalling, copying into Arrow and copying output
+into Go chunks. The Rust step column includes TiForth computation, BP
+scheduling and the cgo call. Go source time includes any work delegated by
+the child executor, such as Q4's filter.
+
+| Query | Go source (ms) | Chunk and Arrow conversion (ms) | Rust step (ms) |
+| --- | ---: | ---: | ---: |
+| Q1 | 2.54 | 0.50 | 11.28 |
+| Q2 | 2.70 | 0.44 | 11.31 |
+| Q3 | 4.22 | 0.52 | 59.55 |
+| Q4 | 1.59 | 0.10 | 0.59 |
+
+Q4's p50 was 16% lower. The optimizer limited the left input to 50 rows
+before the join, so the main fragment saw 20,050 rows including the right
+input. Q1–Q3 regressed. Q3's execution time concentrated in the Rust step
+for the join, residual predicate, aggregation and ordering. Per-operator
+profiling is needed to attribute the slowdown within that step. Removing
+Chunk conversion alone can recover about 0.52 ms on the observed Q3 trace.
+
+## Adapter size
+
+These counts include non-blank implementation lines and comments. Tests,
+sample queries, build manifests and documentation are excluded.
+
+| Layer | Go | Rust | C |
+| --- | ---: | ---: | ---: |
+| Physical-plan lowering and binding | 353 | 425 | |
+| Executor hook and source integration | 243 | | |
+| Broken Pipeline driver | | 258 | |
+| C ABI lifecycle and cgo | 157 | 258 | 52 |
+| Batch exchange | 138 | 153 | |
+| Native memory and Go Tracker | 36 | 88 | |
+| **Total** | **927** | **1,182** | **52** |
+
+The largest responsibility is translating the physical plan. A common
+fragment descriptor would keep TiDB's field and expression mapping while
+allowing multiple hosts to share TiForth's binder and validation. A
+ready-made BP driver for hosts that push input and pull output could also
+replace the adapter's driver. A source that produces Arrow directly could
+remove the Chunk-to-Arrow copy at that boundary. Reading from `NextRaw`
+would shift decoding into the Arrow-producing source, with TiDB retaining
+request construction, storage retries and response metadata handling.
