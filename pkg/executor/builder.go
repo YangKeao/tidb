@@ -190,9 +190,18 @@ func (b *MockExecutorBuilder) Build(p base.Plan) exec.Executor {
 	return b.build(p)
 }
 
+// Installed only by the opt-in TiForth cgo demo.
+var buildTiForthDemo func(*executorBuilder, base.Plan) exec.Executor
+
 func (b *executorBuilder) build(p base.Plan) exec.Executor {
 	if phyWrapper, ok := p.(*plannercore.PhysicalPlanWrapper); ok {
 		p = phyWrapper.Inner
+	}
+
+	if buildTiForthDemo != nil && b.err == nil {
+		if e := buildTiForthDemo(b, p); e != nil || b.err != nil {
+			return e
+		}
 	}
 
 	switch v := p.(type) {
