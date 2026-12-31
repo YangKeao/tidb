@@ -21,6 +21,7 @@ import (
 
 	"github.com/ngaut/pools"
 	"github.com/pingcap/errors"
+	"github.com/pingcap/failpoint"
 	"github.com/pingcap/kvproto/pkg/kvrpcpb"
 	"github.com/pingcap/tidb/pkg/ddl/logutil"
 	"github.com/pingcap/tidb/pkg/domain/infosync"
@@ -85,6 +86,13 @@ func (sg *Pool) Put(ctx sessionctx.Context) {
 	ctx.RollbackTxn(context.Background())
 	ctx.GetSessionVars().ClearDiskFullOpt()
 	sg.resPool.Put(ctx.(pools.Resource))
+	if _, isShared := sg.resPool.(util.DestroyableSessionPool); isShared {
+		failpoint.Inject("logBeforePauseSharedPoolPut", func() {
+			logutil.DDLLogger().Info("repro: pausing after shared pool Put before DeleteInternalSession",
+				zap.String("sctx", fmt.Sprintf("%p", ctx)))
+		})
+		failpoint.Inject("pauseAfterSharedPoolPutBeforeDeleteInternalSession", func() {})
+	}
 	infosync.DeleteInternalSession(ctx)
 }
 

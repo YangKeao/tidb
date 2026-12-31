@@ -971,6 +971,12 @@ func (e *RefreshMaterializedViewExec) executeRefreshMaterializedView(kctx contex
 	refreshStmtResult := captureMVRefreshStmtResult(sessVars, refreshMode)
 	failpoint.InjectCall("mvRefreshInputCaptured", refreshSctx, actualRefreshReadTSO)
 	failpoint.InjectCall("refreshMaterializedViewAfterDataChanges")
+	failpoint.Inject("logBeforePauseMVRefreshAfterDataChanges", func() {
+		logutil.BgLogger().Info("repro: pausing MV refresh after data changes before commit",
+			zap.String("sctx", fmt.Sprintf("%p", refreshSctx)),
+			zap.Bool("enableMDL", sessVars.TxnCtx.EnableMDL))
+	})
+	failpoint.Inject("pauseRefreshMaterializedViewAfterDataChanges", func() {})
 	failpoint.Inject("mockRefreshMaterializedViewErrorAfterDataChanges", func(val failpoint.Value) {
 		if msg, ok := val.(string); ok {
 			failpoint.Return(finalizeFailure(errors.New(msg)))

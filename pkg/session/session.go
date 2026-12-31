@@ -4813,6 +4813,18 @@ func bootstrapSessionImpl(ctx context.Context, store kv.Storage, createSessionsI
 	if diagnosticmode.Enabled() {
 		return bootstrapSessionImplDiagnostic(ctx, store)
 	}
+	failpoint.Inject("simulateNextReleaseStatsMetaUpgrade", func() {
+		if currentBootstrapVersion == version325 {
+			nextVer := int64(version325 + 1)
+			currentBootstrapVersion = nextVer
+			upgradeToVerFunctions = append(upgradeToVerFunctions, versionedUpgradeFunction{
+				version: nextVer,
+				fn: func(s sessionapi.Session, _ int64) {
+					doReentrantDDL(s, "ALTER TABLE mysql.stats_meta ADD COLUMN IF NOT EXISTS repro_upgrade_col INT DEFAULT 0")
+				},
+			})
+		}
+	})
 	ver := getStoreBootstrapVersionWithCache(store)
 	failpoint.InjectCall("afterGetStoreBootstrapVersion", ver)
 	if kv.IsUserKS(store) {

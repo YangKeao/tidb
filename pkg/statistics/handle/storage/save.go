@@ -183,6 +183,7 @@ func SaveAnalyzeResultToStorage(sctx sessionctx.Context,
 	if err != nil {
 		return 0, err
 	}
+	failpoint.Inject("pauseAfterLockStatsMetaForUpdate", func() {})
 	var curCnt, curModifyCnt int64
 	if len(rows) > 0 {
 		snapshot := rows[0].GetUint64(0)
